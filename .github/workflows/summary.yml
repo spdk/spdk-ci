@@ -37,6 +37,15 @@ jobs:
     - name: Untar the SPDK repo
       run: tar xf ./spdk/spdk.tar.gz -C ./spdk
 
+    - name: Add the files the jobs' builds generated
+      # A job may ship, under spdk/ in its artifact, files its build added to the SPDK tree
+      # (e.g. the headers). Its coverage names them, and genhtml fails on any source file it cannot read.
+      run: |
+        for d in ./_autorun_summary/*/spdk; do
+          [[ -d $d ]] || continue
+          cp -a "$d/." ./spdk/
+        done
+
     - name: Leave traces of the test run in the artifacts
       run: |
         summary="./_autorun_summary/github_run_summary"

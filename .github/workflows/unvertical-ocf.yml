@@ -109,6 +109,23 @@ jobs:
         export -f sudo
         ./autorun.sh ../ocf.conf
 
+    - name: Add the files the build generated to the artifact
+      # The coverage also names files the build adds to the SPDK tree, e.g. the OCF headers
+      # lib/env_ocf/Makefile links into lib/env_ocf. They are not in the repository, so ship the
+      # .c and .h files under lib/ that differ from the checkout under spdk/ in the artifact;
+      # summary.yml copies them into its SPDK tree. The links are absolute paths into this
+      # workspace, hence --dereference.
+      if: always()
+      working-directory: ${{ env.spdk_path }}
+      run: |
+        {
+          git ls-files -z --others -- 'lib/*.c' 'lib/*.h'
+          git diff -z --name-only --diff-filter=d -- 'lib/*.c' 'lib/*.h'
+        } > ../spdk-diff.lst
+        [[ -s ../spdk-diff.lst ]] || exit 0
+        mkdir -p ../output/spdk
+        tar -cf - --null -T ../spdk-diff.lst --dereference --ignore-failed-read | tar -xf - -C ../output/spdk
+
     - name: Upload Artifacts
       uses: actions/upload-artifact@v7.0.2
       if: always()
