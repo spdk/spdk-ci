@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ''
+      check_tests:
+        description: 'Check that all run_test were executed'
+        required: false
+        type: boolean
+        default: true
   repository_dispatch:
     types:
     - per-patch-event
@@ -64,6 +69,21 @@ jobs:
         GERRIT_BOT_USER: ${{ secrets.GERRIT_BOT_USER }}
       run: .github/scripts/parse_gerrit_webhook.sh
 
+  runners:
+    name: Select self-hosted runners
+    runs-on: ubuntu-24.04
+    outputs:
+      labels: ${{ steps.list.outputs.labels }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        sparse-checkout: .github
+    - name: Read runner labels
+      id: list
+      run: |
+        labels=$(jq -ce --arg r "$GITHUB_REPOSITORY" '.[$r] // [] | arrays' .github/self-hosted-runners.json)
+        echo "labels=$labels" >> "$GITHUB_OUTPUT"
+
   common:
     name: Common tests
     if: ${{ !cancelled() }}
@@ -78,27 +98,37 @@ jobs:
 
   hpe:
     name: HPE NVMe-oF tests
-    if: ${{ !cancelled() && github.repository == 'spdk/spdk-ci' }}
+    if: >-
+      ${{ !cancelled() && needs.runners.result == 'success' &&
+        contains(fromJSON(needs.runners.outputs.labels), 'hpe-rdma-vm') }}
     needs:
     - patch_set_status
+    - runners
     uses: ./.github/workflows/hpe-nvmf.yml
     with:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
 
   nvidia:
     name: Nvidia NVMe-oF tests
-    if: ${{ !cancelled() && github.repository == 'spdk/spdk-ci' }}
+    if: >-
+      ${{ !cancelled() && needs.runners.result == 'success' &&
+        contains(fromJSON(needs.runners.outputs.labels), 'nvidia-vm') }}
     needs:
     - patch_set_status
+    - runners
     uses: ./.github/workflows/nvidia-nvmf.yml
     with:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
 
   unvertical:
     name: Unvertical OCF tests
-    if: ${{ !cancelled() && github.repository == 'spdk/spdk-ci' && needs.patch_set_status.outputs.ocf_changed == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.runners.result == 'success' &&
+        contains(fromJSON(needs.runners.outputs.labels), 'unvertical-ocf-vm') &&
+        needs.patch_set_status.outputs.ocf_changed == 'true' }}
     needs:
     - patch_set_status
+    - runners
     uses: ./.github/workflows/unvertical-ocf.yml
     with:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
@@ -117,6 +147,7 @@ jobs:
     if: ${{ !cancelled() }}
     needs:
     - patch_set_status
+    - runners
     - common
     - hpe
     - nvidia
@@ -128,10 +159,10 @@ jobs:
         ${{
           (
             needs.common.result == 'success' &&
-            (needs.hpe.result == 'success' || needs.hpe.result == 'skipped') &&
-            (needs.nvidia.result == 'success' || needs.nvidia.result == 'skipped') &&
-            (needs.unvertical.result == 'success' || needs.unvertical.result == 'skipped')
+            !contains(needs.*.result, 'failure') &&
+            !contains(needs.*.result, 'cancelled')
           ) &&
           'success' || 'failure'
         }}
+      check_tests: ${{ github.event_name != 'workflow_dispatch' || inputs.check_tests }}
     secrets: inherit

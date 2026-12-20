@@ -1,0 +1,6 @@
+{
+  "spdk/spdk-ci": [
+    "nvidia-vm",
+    "unvertical-ocf-vm"
+  ]
+}

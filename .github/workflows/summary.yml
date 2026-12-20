@@ -12,6 +12,10 @@ on:
         required: true
         type: string
         default: 'failure'
+      check_tests:
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   merge_outputs:
@@ -70,7 +74,12 @@ jobs:
         autorun_post=scripts/autorun_post.py
         [[ -e $autorun_post ]] || autorun_post=autorun_post.py
         # Now can run post processing
-        ./$autorun_post -d ../_autorun_summary -r ./
+        skip_tests=""
+        if [[ "${{ inputs.check_tests }}" != "true" ]]; then
+            skip_tests="-s"
+            echo "Skipped the run_test check." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        ./$autorun_post -d ../_autorun_summary -r ./ $skip_tests
         echo "result=success" >> "$GITHUB_OUTPUT"
 
     - name: Upload artifacts
