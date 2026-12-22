@@ -81,7 +81,7 @@ jobs:
     - name: Read runner labels
       id: list
       run: |
-        labels=$(jq -ce --arg r "$GITHUB_REPOSITORY" '.[$r] // [] | arrays' .github/self-hosted-runners.json)
+        labels=$(jq -ce --arg r "$GITHUB_REPOSITORY" '.[$r] // {} | to_entries | map(select(.value == true) | .key)' .github/self-hosted-runners.json)
         echo "labels=$labels" >> "$GITHUB_OUTPUT"
 
   common:

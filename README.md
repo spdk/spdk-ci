@@ -81,8 +81,8 @@ so please reach out on #spdk-ci if you are interested in participating.
 The per-patch workflow runs jobs on self-hosted runners only for the runner
 labels listed under the repository's name in `.github/self-hosted-runners.json`.
 A new fork has no entry, so it runs only GitHub-hosted jobs. Add your repository
-with the labels of your runners to enable them. To turn a runner off, remove its
-label. Runs use the file from the spdk-ci revision they run on, so reruns and
+with the labels of your runners to enable them. To turn a runner off, set its
+value to `false` (e.g. `"my-runner": false`); to turn it back on, set it to `true`. Runs use the file from the spdk-ci revision they run on, so reruns and
 manual runs of older branches keep their old list. To add a runner, register it
 with all labels from the job's `runs-on`. A new job checks its label in `if`,
 needs `runners`, is added to the summary `needs` and uploads artifacts named

@@ -1,6 +1,7 @@
 {
-  "spdk/spdk-ci": [
-    "nvidia-vm",
-    "unvertical-ocf-vm"
-  ]
+  "spdk/spdk-ci": {
+    "hpe-rdma-vm": false,
+    "nvidia-vm": true,
+    "unvertical-ocf-vm": true
+  }
 }
