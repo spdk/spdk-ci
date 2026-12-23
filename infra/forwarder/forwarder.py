@@ -56,8 +56,16 @@ class ForwarderConfig:
                 sys.exit(1)
 
 config = ForwarderConfig()
-# Matches run-name pattern "(12345/5)Subject" from gerrit-webhook-handler.yml
-DISPLAY_TITLE_RE = re.compile(r"^\((\d+)/(\d+)\)(.*)")
+# Matches run-name patterns:
+# "SPDK:(12345/5)Subject"
+# "DPDK:(54321/1)Subject"
+# from gerrit-webhook-handler.yml
+DISPLAY_TITLE_PROJECTS = {
+    "SPDK": "spdk/spdk",
+    "DPDK": "spdk/dpdk"
+}
+DISPLAY_TITLE_RE = re.compile(r"^(?:Manual: )?(SPDK|DPDK): \((\d+)/(\d+)\)(.*)")
+GERRIT_PROJECTS = DISPLAY_TITLE_PROJECTS.values()
 
 event_queue: queue.Queue[dict[str, Any]] = queue.Queue()
 
@@ -121,12 +129,14 @@ def _build_in_progress_rows():
         m = DISPLAY_TITLE_RE.search(run.get("display_title", ""))
         if not m:
             continue
-        change_number = int(m.group(1))
+        project = DISPLAY_TITLE_PROJECTS.get(m.group(1), "spdk/spdk")
+        change_number = int(m.group(2))
         rows.append({
-            "change_url": f"{config.gerrit_url}/c/spdk/spdk/+/{change_number}",
+            "project": project,
+            "change_url": f"{config.gerrit_url}/c/{project}/+/{change_number}",
             "change_number": change_number,
-            "patchset_number": int(m.group(2)),
-            "subject": m.group(3).strip(),
+            "patchset_number": int(m.group(3)),
+            "subject": m.group(4).strip(),
             "status": "In Progress",
             "run_url": run.get("html_url", ""),
         })
@@ -154,6 +164,7 @@ def write_queue_snapshot(pending_events, dispatched_owners):
         change = payload.get("change", {})
         patchset = payload.get("patchSet", {})
         waiting_rows.append({
+            "project": change.get("project", "spdk/spdk"),
             "change_url": change.get("url", ""),
             "change_number": selected,
             "patchset_number": patchset.get("number", ""),
@@ -201,12 +212,12 @@ def _get_current_revision(change):
     return current_revision_data
 
 
-def query_gerrit_for_recovery():
+def query_gerrit_for_recovery(project):
     """Query Gerrit REST API for open changes without a Verified label."""
     gerrit = GerritRestAPI(url=config.gerrit_url)
     query = "".join([
         "/changes/",
-        "?q=project:spdk/spdk status:open -is:wip -is:private"
+        f"?q=project:{project} status:open -is:wip -is:private"
         " -label:Verified<0 -label:Verified>0"
         f" -age:{config.recovery_window_days}d",
         "&o=CURRENT_REVISION",
@@ -217,7 +228,7 @@ def query_gerrit_for_recovery():
     try:
         return gerrit.get(query)
     except Exception as exc:
-        logging.warning(f"Error querying Gerrit: {exc}")
+        logging.warning(f"Error querying Gerrit project {project}: {exc}")
         return []
 
 
@@ -226,15 +237,16 @@ def list_recoverable_changes():
     cutoff_epoch = int((datetime.now(timezone.utc) - timedelta(days=config.recovery_window_days)).timestamp())
     recovered = []
 
-    for change in query_gerrit_for_recovery():
-        current_revision_data = _get_current_revision(change)
-        if not current_revision_data:
-            continue
-        patchset_created = _parse_gerrit_timestamp_to_unix(current_revision_data.get("created"))
-        if patchset_created is None:
-            continue
-        if patchset_created >= cutoff_epoch:
-            recovered.append(change)
+    for project in GERRIT_PROJECTS:
+        for change in query_gerrit_for_recovery(project):
+            current_revision_data = _get_current_revision(change)
+            if not current_revision_data:
+                continue
+            patchset_created = _parse_gerrit_timestamp_to_unix(current_revision_data.get("created"))
+            if patchset_created is None:
+                continue
+            if patchset_created >= cutoff_epoch:
+                recovered.append(change)
 
     return recovered
 
@@ -249,6 +261,7 @@ def build_recovery_event(change):
     if patchset_created is None:
         return {}
 
+    project = change.get("project")
     try:
         patchset_number = int(current_revision_data.get("_number"))
         change_number = int(change.get("_number"))
@@ -258,7 +271,7 @@ def build_recovery_event(change):
     subject = change.get("subject")
     owner = change.get("owner", {}).get("username")
 
-    if not all([patchset_ref, subject]):
+    if not all([project, patchset_ref, subject]):
         return {}
 
     # Extend the fields below if GitHub workflows start using them
@@ -268,9 +281,10 @@ def build_recovery_event(change):
         "payload": {
             "type": "patchset-created",
             "change": {
+                "project": project,
                 "number": change_number,
                 "subject": subject,
-                "url": f"{config.gerrit_url}/c/spdk/spdk/+/{change_number}",
+                "url": f"{config.gerrit_url}/c/{project}/+/{change_number}",
                 "owner": {"username": owner},
             },
             "patchSet": {
@@ -283,14 +297,15 @@ def build_recovery_event(change):
 
 
 def get_active_workflow_changes():
-    """Return a set of (change_number, patchset_number) for active workflow runs."""
+    """Return a set of (project, change_number, patchset_number) for active workflow runs."""
     active = set()
     for run in _get_workflow_runs():
         m = DISPLAY_TITLE_RE.search(run.get("display_title", ""))
         if m:
-            change_number = int(m.group(1))
-            patchset_number = int(m.group(2))
-            active.add((change_number, patchset_number))
+            project = DISPLAY_TITLE_PROJECTS.get(m.group(1), "spdk/spdk")
+            change_number = int(m.group(2))
+            patchset_number = int(m.group(3))
+            active.add((project, change_number, patchset_number))
     return active
 
 
@@ -303,7 +318,11 @@ def recover_queue():
 
         active = get_active_workflow_changes()
         events = [e for e in events
-                  if (e["change_number"], e["payload"]["patchSet"]["number"]) not in active]
+                  if (
+                        e["payload"]["change"]["project"],
+                        e["change_number"],
+                        e["payload"]["patchSet"]["number"]
+                    ) not in active]
 
         for event in events:
             event_queue.put(event)
