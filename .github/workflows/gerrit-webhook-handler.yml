@@ -8,10 +8,12 @@ run-name: >-
   ${{
     github.event_name == 'pull_request' && format('SPDK-CI: PR#{0}: {1}',
        github.event.pull_request.number, github.event.pull_request.title)
-    || github.event_name == 'workflow_dispatch' && inputs.client_payload != '' && format('Manual: ({0}/{1}){2}',
+    || github.event_name == 'workflow_dispatch' && inputs.client_payload != '' && format('Manual: {0}: ({1}/{2}){3}',
+       fromJson(inputs.client_payload).change.project == 'spdk/spdk' && 'SPDK' || 'DPDK',
        fromJson(inputs.client_payload).change.number, fromJson(inputs.client_payload).patchSet.number, fromJson(inputs.client_payload).change.subject)
     || github.event_name == 'workflow_dispatch' && inputs.client_payload == '' && format('Manual: SPDK master')
-    || github.event_name == 'repository_dispatch' && github.event.client_payload != '' && format('({0}/{1}){2}',
+    || github.event_name == 'repository_dispatch' && github.event.client_payload != '' && format('{0}: ({1}/{2}){3}',
+       github.event.client_payload.change.project == 'spdk/spdk' && 'SPDK' || 'DPDK',
        github.event.client_payload.change.number, github.event.client_payload.patchSet.number, github.event.client_payload.change.subject)
     || format('SPDK per-patch')
   }}
@@ -28,6 +30,10 @@ on:
         required: false
         type: string
         default: ''
+      upstream_dpdk:
+        required: false
+        type: string
+        default: ''
       check_tests:
         description: 'Check that all run_test were executed'
         required: false
@@ -39,6 +45,8 @@ on:
     - patchset-created
     - wip-state-changed
     - private-state-changed
+  schedule:
+  - cron: '0 6 * * 1' # Mondays, 06:00 UTC
 
 # env:
 #   # TODO: Renable client_payload for workflow_dispatch
@@ -63,6 +71,7 @@ jobs:
     - name: Check patch set status
       id: patch
       env:
+        PROJECT: ${{ fromJSON(env.client_payload).change.project }}
         CHANGE_NUM: ${{ fromJSON(env.client_payload).change.number }}
         PATCH_SET: ${{ fromJSON(env.client_payload).patchSet.number }}
         TITLE: ${{ fromJSON(env.client_payload).change.subject }}
@@ -95,6 +104,7 @@ jobs:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
       changed_files: ${{ needs.patch_set_status.outputs.changed_files }}
       force_pkgdep: ${{ github.event_name == 'pull_request' }}
+      upstream_dpdk: ${{ github.event_name == 'schedule' && 'main' || inputs.upstream_dpdk }}
 
   hpe:
     name: HPE NVMe-oF tests
@@ -107,6 +117,7 @@ jobs:
     uses: ./.github/workflows/hpe-nvmf.yml
     with:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
+      upstream_dpdk: ${{ github.event_name == 'schedule' && 'main' || inputs.upstream_dpdk }}
 
   nvidia:
     name: Nvidia NVMe-oF tests
@@ -119,13 +130,27 @@ jobs:
     uses: ./.github/workflows/nvidia-nvmf.yml
     with:
       client_payload: ${{ needs.patch_set_status.outputs.client_payload }}
+      upstream_dpdk: ${{ github.event_name == 'schedule' && 'main' || inputs.upstream_dpdk }}
 
   unvertical:
     name: Unvertical OCF tests
     if: >-
-      ${{ !cancelled() && needs.runners.result == 'success' &&
+      ${{
+        !cancelled() && needs.runners.result == 'success' &&
         contains(fromJSON(needs.runners.outputs.labels), 'unvertical-ocf-vm') &&
-        needs.patch_set_status.outputs.ocf_changed == 'true' }}
+        (
+          needs.patch_set_status.outputs.ocf_changed == 'true' ||
+          github.event_name == 'schedule' ||
+          (
+            github.event_name == 'repository_dispatch' &&
+            github.event.client_payload.change.project == 'spdk/dpdk'
+          ) ||
+          (
+            github.event_name == 'workflow_dispatch' &&
+            inputs.upstream_dpdk != ''
+          )
+        )
+      }}
     needs:
     - patch_set_status
     - runners
@@ -138,6 +163,7 @@ jobs:
       full_suite: true
       # The full suite takes ~2h20m on the Unvertical VM.
       timeout_minutes: 180
+      upstream_dpdk: ${{ github.event_name == 'schedule' && 'main' || inputs.upstream_dpdk }}
   # Add more jobs below if needed.
 
 
