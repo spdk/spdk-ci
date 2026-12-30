@@ -49,7 +49,7 @@ jobs:
 
   patch_set_status:
     name: Verify patch set state
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.event.client_payload != ''
     outputs:
       changed_files: ${{ steps.patch.outputs.changed_files }}
@@ -71,7 +71,7 @@ jobs:
 
   runners:
     name: Select self-hosted runners
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       labels: ${{ steps.list.outputs.labels }}
     steps:
