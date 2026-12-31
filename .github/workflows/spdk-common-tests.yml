@@ -23,6 +23,7 @@ on:
         - iscsi-uring-vm-autotest
         - short-fuzz-vm-autotest
         - vfio-user-container-autotest
+        - vhost-user-container-autotest
         - check-format-container-autotest
         - unittest-gcc-container-autotest
         - unittest-clang-container-autotest
@@ -277,8 +278,8 @@ jobs:
 
     steps:
     # Reserve hugepages before any following steps fragment host memory.
-    - name: Pre-allocate hugepages for vfio-user
-      if: matrix.name == 'vfio-user-container-autotest'
+    - name: Pre-allocate hugepages for container tests
+      if: matrix.name == 'vfio-user-container-autotest' || matrix.name == 'vhost-user-container-autotest'
       shell: bash
       run: |
         nr_hp=/proc/sys/vm/nr_hugepages

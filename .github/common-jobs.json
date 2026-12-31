@@ -63,6 +63,13 @@
     "needs_vm_image": true
   },
   {
+    "name": "vhost-user-container-autotest",
+    "guest": false,
+    "distro": "fedora_43",
+    "nvme_setup": "zns",
+    "needs_vm_image": false
+  },
+  {
     "name": "check-format-container-autotest",
     "guest": false,
     "distro": "fedora_43",
